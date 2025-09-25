@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Simple authentication test script
-const { MonarchClient } = require('./dist/index.js')
+const { MonarchClient } = require('./dist/cjs/index.js')
 require('dotenv/config')
 
 async function testAuth() {
