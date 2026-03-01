@@ -10,6 +10,9 @@ module.exports = {
   transform: {
     '^.+\\.(ts|tsx)$': ['ts-jest', {
       useESM: true
+    }],
+    '^.+\\.js$': ['ts-jest', {
+      useESM: true
     }]
   },
   transformIgnorePatterns: [
