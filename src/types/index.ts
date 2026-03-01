@@ -173,24 +173,149 @@ export interface TransactionSplit {
   notes?: string
 }
 
-export interface TransactionRule {
+// TransactionRuleV2 types - verified from live GraphQL schema (2026-02-28)
+
+export interface MerchantCriterion {
+  operator: 'eq' | 'contains'
+  value: string
+}
+
+export interface AmountCriteriaV2 {
+  operator: 'gt' | 'lt' | 'eq' | 'between'
+  isExpense: boolean
+  value: number
+  valueRange: { lower: number; upper: number } | null
+}
+
+export interface SplitTransactionsActionInfo {
+  categoryId: string | null
+  merchantName: string | null
+  amount: number
+  goalId: string | null
+  savingsGoalId: string | null
+  tags: string[] | null
+  hideFromReports: boolean
+  reviewStatus: 'reviewed' | 'needs_review' | null
+  needsReviewByUserId: string | null
+  ownerUserId: string | null
+  ownerIsJoint: boolean | null
+  businessEntityId: string | null
+}
+
+export interface SplitTransactionsAction {
+  amountType: 'PERCENTAGE' | 'AMOUNT'
+  splitsInfo: SplitTransactionsActionInfo[]
+}
+
+export interface TransactionRuleV2 {
   id: string
-  conditions: TransactionRuleCondition[]
-  actions: TransactionRuleAction[]
-  applyToExistingTransactions: boolean
-  createdAt: string
-  updatedAt: string
+  order: number
+
+  // Criteria (match conditions - null means "any")
+  merchantCriteriaUseOriginalStatement: boolean
+  merchantCriteria: MerchantCriterion[] | null
+  originalStatementCriteria: MerchantCriterion[] | null
+  merchantNameCriteria: MerchantCriterion[] | null
+  amountCriteria: AmountCriteriaV2 | null
+  categoryIds: string[] | null
+  accountIds: string[] | null
+  categories: Array<{ id: string; name: string; icon: string }> | null
+  accounts: Array<{ id: string; displayName: string; icon: string; logoUrl: string }> | null
+  criteriaOwnerIsJoint: boolean
+  criteriaOwnerUserIds: string[] | null
+  criteriaOwnerUsers: Array<{ id: string; displayName: string; profilePictureUrl: string | null }> | null
+  criteriaBusinessEntityIds: string[] | null
+  criteriaBusinessEntityIsUnassigned: boolean
+
+  // Actions (null means "don't change")
+  setMerchantAction: { id: string; name: string } | null
+  setCategoryAction: { id: string; name: string; icon: string } | null
+  addTagsAction: Array<{ id: string; name: string; color: string }> | null
+  linkGoalAction: { id: string; name: string; imageStorageProvider: string | null; imageStorageProviderId: string | null } | null
+  linkSavingsGoalAction: { id: string; name: string; imageStorageProvider: string | null; imageStorageProviderId: string | null } | null
+  needsReviewByUserAction: { id: string; displayName: string } | null
+  unassignNeedsReviewByUserAction: boolean
+  sendNotificationAction: boolean
+  setHideFromReportsAction: boolean
+  reviewStatusAction: 'reviewed' | 'needs_review' | null
+  actionSetOwnerIsJoint: boolean
+  actionSetOwner: { id: string; displayName: string; profilePictureUrl: string | null } | null
+  actionSetBusinessEntity: { id: string; name: string; logoUrl: string | null; color: string | null } | null
+  splitTransactionsAction: SplitTransactionsAction | null
+
+  // Metadata
+  recentApplicationCount: number
+  lastAppliedAt: string | null
 }
 
-export interface TransactionRuleCondition {
-  field: string
-  operation: string
-  value: string | number | string[]
+/** @deprecated Use TransactionRuleV2 instead */
+export type TransactionRule = TransactionRuleV2
+
+// Transaction Rule Mutation Input Types (verified from web app bundle 2026-02-28)
+
+export interface MerchantCriterionInput {
+  operator: string  // 'eq' | 'contains'
+  value: string
 }
 
-export interface TransactionRuleAction {
-  field: string
-  value: string | number | string[]
+export interface AmountCriteriaFieldV2Input {
+  isExpense: boolean
+  operator: string  // 'gt' | 'lt' | 'eq' | 'between'
+  value?: number
+  valueRange?: { lower: number; upper: number }
+}
+
+export interface SplitTransactionsActionInfoInput {
+  amount: number
+  categoryId?: string | null
+  merchantName?: string | null
+  goalId?: string | null
+  savingsGoalId?: string | null
+  tags?: string[] | null
+  hideFromReports?: boolean
+  reviewStatus?: string | null
+  needsReview?: boolean
+  needsReviewByUserId?: string | null
+  ownerUserId?: string | null
+  ownerIsJoint?: boolean | null
+  businessEntityId?: string | null
+}
+
+export interface SplitTransactionsActionInput {
+  amountType?: string  // 'PERCENTAGE' | 'AMOUNT'
+  splitsInfo: SplitTransactionsActionInfoInput[]
+}
+
+export interface CreateTransactionRuleInput {
+  merchantCriteria?: MerchantCriterionInput[] | null
+  merchantNameCriteria?: MerchantCriterionInput[] | null
+  originalStatementCriteria?: MerchantCriterionInput[] | null
+  merchantCriteriaUseOriginalStatement?: boolean
+  amountCriteria?: AmountCriteriaFieldV2Input | null
+  categoryIds?: string[] | null
+  accountIds?: string[] | null
+  criteriaOwnerIsJoint?: boolean
+  criteriaOwnerUserIds?: string[] | null
+  criteriaBusinessEntityIds?: string[] | null
+  criteriaBusinessEntityIsUnassigned?: boolean
+  setCategoryAction?: string | null          // category ID
+  setMerchantAction?: string | null          // merchant name
+  addTagsAction?: string[] | null            // tag IDs
+  linkGoalAction?: string | null             // goal ID
+  linkSavingsGoalAction?: string | null      // savings goal ID
+  needsReviewByUserAction?: string | null    // user ID
+  sendNotificationAction?: boolean
+  setHideFromReportsAction?: boolean
+  reviewStatusAction?: string | null         // 'reviewed' | 'needs_review'
+  actionSetOwner?: string | null             // user ID
+  actionSetOwnerIsJoint?: boolean
+  actionSetBusinessEntity?: string | null    // entity ID
+  splitTransactionsAction?: SplitTransactionsActionInput | null
+  applyToExistingTransactions?: boolean
+}
+
+export interface UpdateTransactionRuleInput extends CreateTransactionRuleInput {
+  id: string
 }
 
 // Budget Types
@@ -538,17 +663,6 @@ export interface TransactionSummary {
     expenses: number
     net: number
   }[]
-}
-
-export interface RuleCondition {
-  field: string
-  operator: string
-  value: any
-}
-
-export interface RuleAction {
-  type: string
-  value: any
 }
 
 export interface CategoryGroup {

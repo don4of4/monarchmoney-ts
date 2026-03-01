@@ -3,14 +3,16 @@ import {
   Transaction,
   TransactionDetails,
   TransactionSummary,
-  TransactionRule,
+  TransactionRuleV2,
   TransactionTag,
   TransactionCategory,
   CategoryGroup,
   Merchant,
   RecurringTransaction,
   BulkUpdateResult,
-  PaginatedTransactions
+  PaginatedTransactions,
+  CreateTransactionRuleInput,
+  UpdateTransactionRuleInput
 } from '../../types'
 import {
   validateTransactionId,
@@ -35,12 +37,12 @@ export interface TransactionsAPI {
   updateTransactionSplits(transactionId: string, splits: TransactionSplit[]): Promise<Transaction>
 
   // Transaction rules
-  getTransactionRules(): Promise<TransactionRule[]>
-  createTransactionRule(data: CreateTransactionRuleInput): Promise<TransactionRule>
-  updateTransactionRule(ruleId: string, data: UpdateTransactionRuleInput): Promise<TransactionRule>
+  getTransactionRules(): Promise<TransactionRuleV2[]>
+  createTransactionRule(input: CreateTransactionRuleInput): Promise<TransactionRuleV2>
+  updateTransactionRule(input: UpdateTransactionRuleInput): Promise<TransactionRuleV2>
   deleteTransactionRule(ruleId: string): Promise<boolean>
+  updateTransactionRuleOrder(ruleId: string, order: number): Promise<TransactionRuleV2[]>
   deleteAllTransactionRules(): Promise<boolean>
-  previewTransactionRule(conditions: RuleCondition[], actions: RuleAction[]): Promise<any>
 
   // Categories
   getTransactionCategories(): Promise<TransactionCategory[]>
@@ -112,32 +114,6 @@ export interface UpdateTransactionInput {
 export interface TransactionSplit {
   amount: number
   categoryId?: string
-}
-
-export interface CreateTransactionRuleInput {
-  name: string
-  conditions: RuleCondition[]
-  actions: RuleAction[]
-  priority?: number
-}
-
-export interface UpdateTransactionRuleInput {
-  name?: string
-  conditions?: RuleCondition[]
-  actions?: RuleAction[]
-  priority?: number
-  isEnabled?: boolean
-}
-
-export interface RuleCondition {
-  field: string
-  operator: string
-  value: any
-}
-
-export interface RuleAction {
-  type: string
-  value: any
 }
 
 export interface CreateTransactionCategoryInput {
@@ -704,237 +680,342 @@ export class TransactionsAPIImpl implements TransactionsAPI {
     return result.splitTransaction.transaction
   }
 
-  async getTransactionRules(): Promise<TransactionRule[]> {
+  async getTransactionRules(): Promise<TransactionRuleV2[]> {
     const query = `
       query GetTransactionRules {
         transactionRules {
           id
+          order
+          ...TransactionRuleFields
+        }
+      }
+
+      fragment TransactionRuleFields on TransactionRuleV2 {
+        id
+        merchantCriteriaUseOriginalStatement
+        merchantCriteria {
+          operator
+          value
+        }
+        originalStatementCriteria {
+          operator
+          value
+        }
+        merchantNameCriteria {
+          operator
+          value
+        }
+        amountCriteria {
+          operator
+          isExpense
+          value
+          valueRange {
+            lower
+            upper
+          }
+        }
+        categoryIds
+        accountIds
+        categories {
+          id
           name
-          isEnabled
-          priority
-          conditions {
-            field
-            operator
-            value
+          icon
+        }
+        accounts {
+          id
+          displayName
+          icon
+          logoUrl
+        }
+        criteriaOwnerIsJoint
+        criteriaOwnerUserIds
+        criteriaOwnerUsers {
+          id
+          displayName
+          profilePictureUrl
+        }
+        criteriaBusinessEntityIds
+        criteriaBusinessEntityIsUnassigned
+        setMerchantAction {
+          id
+          name
+        }
+        setCategoryAction {
+          id
+          name
+          icon
+        }
+        addTagsAction {
+          id
+          name
+          color
+        }
+        linkGoalAction {
+          id
+          name
+          imageStorageProvider
+          imageStorageProviderId
+        }
+        linkSavingsGoalAction {
+          id
+          name
+          imageStorageProvider
+          imageStorageProviderId
+        }
+        needsReviewByUserAction {
+          id
+          displayName
+        }
+        unassignNeedsReviewByUserAction
+        sendNotificationAction
+        setHideFromReportsAction
+        reviewStatusAction
+        actionSetOwnerIsJoint
+        actionSetOwner {
+          id
+          displayName
+          profilePictureUrl
+        }
+        actionSetBusinessEntity {
+          id
+          name
+          logoUrl
+          color
+        }
+        recentApplicationCount
+        lastAppliedAt
+        splitTransactionsAction {
+          amountType
+          splitsInfo {
+            categoryId
+            merchantName
+            amount
+            goalId
+            savingsGoalId
+            tags
+            hideFromReports
+            reviewStatus
+            needsReviewByUserId
+            ownerUserId
+            ownerIsJoint
+            businessEntityId
           }
-          actions {
-            type
-            value
-          }
-          createdAt
-          updatedAt
         }
       }
     `
 
     const data = await this.graphql.query<{
-      transactionRules: TransactionRule[]
+      transactionRules: TransactionRuleV2[]
     }>(query)
 
     return data.transactionRules
   }
 
-  async createTransactionRule(data: CreateTransactionRuleInput): Promise<TransactionRule> {
-    const { name, conditions, actions, priority } = data
-
+  async createTransactionRule(input: CreateTransactionRuleInput): Promise<TransactionRuleV2> {
     const mutation = `
-      mutation CreateTransactionRule(
-        $name: String!
-        $conditions: [RuleConditionInput!]!
-        $actions: [RuleActionInput!]!
-        $priority: Int
-      ) {
-        createTransactionRule(
-          name: $name
-          conditions: $conditions
-          actions: $actions
-          priority: $priority
-        ) {
+      mutation Web_CreateTransactionRuleV2($input: CreateTransactionRuleInput!) {
+        createTransactionRuleV2(input: $input) {
+          errors { message }
           transactionRule {
             id
-            name
-            isEnabled
-            priority
-            conditions {
-              field
-              operator
-              value
-            }
-            actions {
-              type
-              value
-            }
-            createdAt
+            order
+            ...TransactionRuleFields
           }
-          errors {
-            field
-            messages
+        }
+      }
+
+      fragment TransactionRuleFields on TransactionRuleV2 {
+        id
+        merchantCriteriaUseOriginalStatement
+        merchantCriteria { operator value }
+        originalStatementCriteria { operator value }
+        merchantNameCriteria { operator value }
+        amountCriteria {
+          operator isExpense value
+          valueRange { lower upper }
+        }
+        categoryIds
+        accountIds
+        categories { id name icon }
+        accounts { id displayName icon logoUrl }
+        criteriaOwnerIsJoint
+        criteriaOwnerUserIds
+        criteriaOwnerUsers { id displayName profilePictureUrl }
+        criteriaBusinessEntityIds
+        criteriaBusinessEntityIsUnassigned
+        setMerchantAction { id name }
+        setCategoryAction { id name icon }
+        addTagsAction { id name color }
+        linkGoalAction { id name imageStorageProvider imageStorageProviderId }
+        linkSavingsGoalAction { id name imageStorageProvider imageStorageProviderId }
+        needsReviewByUserAction { id displayName }
+        unassignNeedsReviewByUserAction
+        sendNotificationAction
+        setHideFromReportsAction
+        reviewStatusAction
+        actionSetOwnerIsJoint
+        actionSetOwner { id displayName profilePictureUrl }
+        actionSetBusinessEntity { id name logoUrl color }
+        recentApplicationCount
+        lastAppliedAt
+        splitTransactionsAction {
+          amountType
+          splitsInfo {
+            categoryId merchantName amount goalId savingsGoalId tags
+            hideFromReports reviewStatus needsReviewByUserId
+            ownerUserId ownerIsJoint businessEntityId
           }
         }
       }
     `
 
     const result = await this.graphql.mutation<{
-      createTransactionRule: {
-        transactionRule: TransactionRule
-        errors: any[]
+      createTransactionRuleV2: {
+        transactionRule: TransactionRuleV2
+        errors?: Array<{ message: string }>
       }
-    }>(mutation, { name, conditions, actions, priority })
+    }>(mutation, { input })
 
-    if (result.createTransactionRule.errors?.length > 0) {
-      throw new Error(`Transaction rule creation failed: ${result.createTransactionRule.errors[0].messages.join(', ')}`)
+    if (result.createTransactionRuleV2.errors?.length) {
+      throw new Error(`Create transaction rule failed: ${result.createTransactionRuleV2.errors[0].message}`)
     }
 
-    logger.info('Transaction rule created successfully:', result.createTransactionRule.transactionRule.id)
-    return result.createTransactionRule.transactionRule
+    logger.info('Transaction rule created:', result.createTransactionRuleV2.transactionRule.id)
+    return result.createTransactionRuleV2.transactionRule
   }
 
-  async updateTransactionRule(ruleId: string, data: UpdateTransactionRuleInput): Promise<TransactionRule> {
+  async updateTransactionRule(input: UpdateTransactionRuleInput): Promise<TransactionRuleV2> {
     const mutation = `
-      mutation UpdateTransactionRule(
-        $ruleId: String!
-        $name: String
-        $conditions: [RuleConditionInput!]
-        $actions: [RuleActionInput!]
-        $priority: Int
-        $isEnabled: Boolean
-      ) {
-        updateTransactionRule(
-          ruleId: $ruleId
-          name: $name
-          conditions: $conditions
-          actions: $actions
-          priority: $priority
-          isEnabled: $isEnabled
-        ) {
+      mutation Web_UpdateTransactionRuleV2($input: UpdateTransactionRuleInput!) {
+        updateTransactionRuleV2(input: $input) {
+          errors { message }
           transactionRule {
             id
-            name
-            isEnabled
-            priority
-            conditions {
-              field
-              operator
-              value
-            }
-            actions {
-              type
-              value
-            }
-            updatedAt
+            order
+            ...TransactionRuleFields
           }
-          errors {
-            field
-            messages
+        }
+      }
+
+      fragment TransactionRuleFields on TransactionRuleV2 {
+        id
+        merchantCriteriaUseOriginalStatement
+        merchantCriteria { operator value }
+        originalStatementCriteria { operator value }
+        merchantNameCriteria { operator value }
+        amountCriteria {
+          operator isExpense value
+          valueRange { lower upper }
+        }
+        categoryIds
+        accountIds
+        categories { id name icon }
+        accounts { id displayName icon logoUrl }
+        criteriaOwnerIsJoint
+        criteriaOwnerUserIds
+        criteriaOwnerUsers { id displayName profilePictureUrl }
+        criteriaBusinessEntityIds
+        criteriaBusinessEntityIsUnassigned
+        setMerchantAction { id name }
+        setCategoryAction { id name icon }
+        addTagsAction { id name color }
+        linkGoalAction { id name imageStorageProvider imageStorageProviderId }
+        linkSavingsGoalAction { id name imageStorageProvider imageStorageProviderId }
+        needsReviewByUserAction { id displayName }
+        unassignNeedsReviewByUserAction
+        sendNotificationAction
+        setHideFromReportsAction
+        reviewStatusAction
+        actionSetOwnerIsJoint
+        actionSetOwner { id displayName profilePictureUrl }
+        actionSetBusinessEntity { id name logoUrl color }
+        recentApplicationCount
+        lastAppliedAt
+        splitTransactionsAction {
+          amountType
+          splitsInfo {
+            categoryId merchantName amount goalId savingsGoalId tags
+            hideFromReports reviewStatus needsReviewByUserId
+            ownerUserId ownerIsJoint businessEntityId
           }
         }
       }
     `
 
     const result = await this.graphql.mutation<{
-      updateTransactionRule: {
-        transactionRule: TransactionRule
-        errors: any[]
+      updateTransactionRuleV2: {
+        transactionRule: TransactionRuleV2
+        errors?: Array<{ message: string }>
       }
-    }>(mutation, { ruleId, ...data })
+    }>(mutation, { input })
 
-    if (result.updateTransactionRule.errors?.length > 0) {
-      throw new Error(`Transaction rule update failed: ${result.updateTransactionRule.errors[0].messages.join(', ')}`)
+    if (result.updateTransactionRuleV2.errors?.length) {
+      throw new Error(`Update transaction rule failed: ${result.updateTransactionRuleV2.errors[0].message}`)
     }
 
-    logger.info('Transaction rule updated successfully:', ruleId)
-    return result.updateTransactionRule.transactionRule
+    logger.info('Transaction rule updated:', input.id)
+    return result.updateTransactionRuleV2.transactionRule
   }
 
   async deleteTransactionRule(ruleId: string): Promise<boolean> {
     const mutation = `
-      mutation DeleteTransactionRule($ruleId: String!) {
-        deleteTransactionRule(ruleId: $ruleId) {
+      mutation Web_DeleteTransactionRule($id: ID!) {
+        deleteTransactionRule(id: $id) {
           deleted
-          errors {
-            field
-            messages
+        }
+      }
+    `
+
+    await this.graphql.mutation<{
+      deleteTransactionRule: {
+        deleted: boolean
+      }
+    }>(mutation, { id: ruleId })
+
+    // Note: Monarch API returns deleted: false even on success; absence of errors indicates success
+    logger.info('Transaction rule deleted:', ruleId)
+    return true
+  }
+
+  async updateTransactionRuleOrder(ruleId: string, order: number): Promise<TransactionRuleV2[]> {
+    const mutation = `
+      mutation Web_UpdateTransactionRuleOrderV2($id: ID!, $order: Int!) {
+        updateTransactionRuleOrderV2(id: $id, order: $order) {
+          transactionRules {
+            id
+            order
           }
         }
       }
     `
 
     const result = await this.graphql.mutation<{
-      deleteTransactionRule: {
-        deleted: boolean
-        errors: any[]
+      updateTransactionRuleOrderV2: {
+        transactionRules: TransactionRuleV2[]
       }
-    }>(mutation, { ruleId })
+    }>(mutation, { id: ruleId, order })
 
-    if (result.deleteTransactionRule.errors?.length > 0) {
-      throw new Error(`Transaction rule deletion failed: ${result.deleteTransactionRule.errors[0].messages.join(', ')}`)
-    }
-
-    logger.info('Transaction rule deleted successfully:', ruleId)
-    return result.deleteTransactionRule.deleted
+    logger.info('Transaction rule order updated:', ruleId, '→ position', order)
+    return result.updateTransactionRuleOrderV2.transactionRules
   }
 
   async deleteAllTransactionRules(): Promise<boolean> {
     const mutation = `
-      mutation DeleteAllTransactionRules {
+      mutation Web_DeleteAllTransactionRules {
         deleteAllTransactionRules {
-          deletedCount
-          errors {
-            field
-            messages
-          }
+          deleted
         }
       }
     `
 
-    const result = await this.graphql.mutation<{
+    await this.graphql.mutation<{
       deleteAllTransactionRules: {
-        deletedCount: number
-        errors: any[]
+        deleted: boolean
       }
     }>(mutation)
 
-    if (result.deleteAllTransactionRules.errors?.length > 0) {
-      throw new Error(`Delete all transaction rules failed: ${result.deleteAllTransactionRules.errors[0].messages.join(', ')}`)
-    }
-
-    logger.info('All transaction rules deleted successfully:', result.deleteAllTransactionRules.deletedCount)
-    return result.deleteAllTransactionRules.deletedCount > 0
-  }
-
-  async previewTransactionRule(conditions: RuleCondition[], actions: RuleAction[]): Promise<any> {
-    const mutation = `
-      mutation PreviewTransactionRule(
-        $conditions: [RuleConditionInput!]!
-        $actions: [RuleActionInput!]!
-      ) {
-        previewTransactionRule(conditions: $conditions, actions: $actions) {
-          affectedTransactions {
-            id
-            merchant {
-              name
-            }
-            amount
-            date
-            category {
-              id
-              name
-            }
-          }
-          previewChanges {
-            field
-            currentValue
-            newValue
-          }
-        }
-      }
-    `
-
-    const data = await this.graphql.mutation<{
-      previewTransactionRule: any
-    }>(mutation, { conditions, actions })
-
-    return data.previewTransactionRule
+    logger.info('All transaction rules deleted')
+    return true
   }
 
   async getTransactionCategories(): Promise<TransactionCategory[]> {
