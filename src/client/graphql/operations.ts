@@ -505,6 +505,55 @@ export const GET_NET_WORTH_HISTORY = `
   }
 `;
 
+// Tags, category groups, merchants and the summary card, as the web app asks for them
+
+export const GET_TRANSACTION_TAGS = `
+  query Common_GetHouseholdTransactionTags($search: String, $limit: Int, $includeTransactionCount: Boolean = false) {
+    householdTransactionTags(search: $search, limit: $limit) {
+      id
+      name
+      color
+      order
+      transactionCount @include(if: $includeTransactionCount)
+    }
+  }
+`;
+
+export const GET_CATEGORY_GROUPS = `
+  query Common_GetCategoryGroups {
+    categoryGroups {
+      id
+      name
+      order
+      type
+      categories {
+        id
+        name
+        icon
+        order
+      }
+    }
+  }
+`;
+
+export const GET_MERCHANTS = `
+  query GetMerchantsSearch($search: String, $limit: Int) {
+    merchants(search: $search, limit: $limit, orderBy: TRANSACTION_COUNT) {
+      id
+      name
+      transactionCount
+    }
+  }
+`;
+
+export const GET_TRANSACTIONS_SUMMARY_CARD = `
+  query Web_GetTransactionsSummaryCard($filters: TransactionFilterInput!) {
+    allTransactions(filters: $filters) {
+      totalCount
+    }
+  }
+`;
+
 // =============================================================================
 // VERBOSITY UTILITIES
 // =============================================================================

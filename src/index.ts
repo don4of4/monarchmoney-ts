@@ -32,6 +32,7 @@ export {
   MonarchRateLimitError,
   MonarchValidationError,
   MonarchNetworkError,
+  MonarchTimeoutError,
   MonarchGraphQLError,
   MonarchSessionExpiredError,
   MonarchMFARequiredError,

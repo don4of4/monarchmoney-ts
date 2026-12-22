@@ -22,7 +22,7 @@ const DEFAULT_CONFIG: Required<MonarchConfig> = {
   email: '',
   password: '',
   sessionToken: '',
-  baseURL: 'https://api.monarchmoney.com',
+  baseURL: 'https://api.monarch.com',
   timeout: 30000,
   retries: 3,
   retryDelay: 1000,
@@ -94,7 +94,8 @@ export class MonarchClient {
       this.config.baseURL,
       this.auth,
       this.cache,
-      this.config.timeout
+      this.config.timeout,
+      this.config.rateLimit
     )
 
     // Initialize API modules
@@ -263,14 +264,18 @@ export class MonarchClient {
 
   setTimeout(timeoutMs: number): void {
     this.config.timeout = timeoutMs
-    // Note: We'd need to recreate the GraphQL client to apply the new timeout
+    this.graphql.setTimeout(timeoutMs)
     logger.info(`Timeout updated to ${timeoutMs}ms`)
   }
 
   setToken(token: string): void {
     this.config.sessionToken = token
-    // Note: This would need to be passed to the auth service
-    logger.info('Token updated')
+    // Save token into auth service's session storage so GraphQL client can use it
+    const sessionStorage = (this.auth as any).sessionStorage
+    if (sessionStorage) {
+      sessionStorage.saveSession(token, {})
+    }
+    logger.info('Token set via setToken()')
   }
 
   // Cleanup
