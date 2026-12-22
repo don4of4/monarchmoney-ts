@@ -95,3 +95,10 @@ pids
 
 # DynamoDB Local files
 .dynamodb/
+
+# Claude Code project context
+.claude/
+
+# Local working notes: may hold tokens, account details or personal rules
+PROJECT-STATE.md
+TRANSACTION-RULES-SCHEMA.md

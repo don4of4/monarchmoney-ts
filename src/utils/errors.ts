@@ -58,6 +58,14 @@ export class MonarchNetworkError extends MonarchError {
   }
 }
 
+export class MonarchTimeoutError extends MonarchNetworkError {
+  constructor(message: string, details?: unknown) {
+    super(message, details)
+    this.name = 'MonarchTimeoutError'
+    this.code = 'TIMEOUT'
+  }
+}
+
 export class MonarchGraphQLError extends MonarchError {
   public graphQLErrors?: Array<{
     message: string
@@ -177,6 +185,11 @@ export function isRetryableError(error: Error): boolean {
     return true
   }
   
+  // The caller has already waited the full timeout once
+  if (error instanceof MonarchTimeoutError) {
+    return false
+  }
+
   if (error instanceof MonarchNetworkError) {
     return true
   }
@@ -200,13 +213,14 @@ export async function retryWithBackoff<T>(
   fn: () => Promise<T>,
   maxRetries: number = 3,
   baseDelay: number = 1000,
-  maxDelay: number = 60000
+  maxDelay: number = 60000,
+  shouldRetry: (error: Error) => boolean = isRetryableError
 ): Promise<T> {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       return await fn()
     } catch (error) {
-      if (attempt === maxRetries || !isRetryableError(error as Error)) {
+      if (attempt === maxRetries || !shouldRetry(error as Error)) {
         throw error
       }
       

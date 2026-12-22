@@ -1,5 +1,11 @@
 import { GraphQLClient } from '../../client/graphql'
 import {
+  GET_CATEGORY_GROUPS,
+  GET_MERCHANTS,
+  GET_TRANSACTION_TAGS,
+  GET_TRANSACTIONS_SUMMARY_CARD
+} from '../../client/graphql/operations'
+import {
   Transaction,
   TransactionDetails,
   TransactionSummary,
@@ -30,7 +36,7 @@ export interface TransactionsAPI {
 
   // Summary and aggregation
   getTransactionsSummary(): Promise<TransactionSummary>
-  getTransactionsSummaryCard(): Promise<any>
+  getTransactionsSummaryCard(): Promise<{ totalTransactions: number }>
 
   // Transaction splits
   getTransactionSplits(transactionId: string): Promise<any>
@@ -579,36 +585,15 @@ export class TransactionsAPIImpl implements TransactionsAPI {
     return data.transactionsSummary
   }
 
-  async getTransactionsSummaryCard(): Promise<any> {
-    const query = `
-      query GetTransactionsSummaryCard {
-        transactionsSummaryCard {
-          totalTransactions
-          totalAmount
-          averageTransaction
-          topCategories {
-            categoryId
-            categoryName
-            amount
-            count
-          }
-          recentTransactions {
-            id
-            merchant {
-              name
-            }
-            amount
-            date
-          }
-        }
-      }
-    `
-
+  async getTransactionsSummaryCard(): Promise<{ totalTransactions: number }> {
+    // The web app's card holds one figure: how many transactions are not hidden
     const data = await this.graphql.query<{
-      transactionsSummaryCard: any
-    }>(query)
+      allTransactions: { totalCount: number }
+    }>(GET_TRANSACTIONS_SUMMARY_CARD, {
+      filters: { transactionVisibility: 'non_hidden_transactions_only' }
+    })
 
-    return data.transactionsSummaryCard
+    return { totalTransactions: data.allTransactions.totalCount }
   }
 
   async getTransactionSplits(transactionId: string): Promise<any> {
@@ -1171,25 +1156,9 @@ export class TransactionsAPIImpl implements TransactionsAPI {
   }
 
   async getTransactionCategoryGroups(): Promise<CategoryGroup[]> {
-    const query = `
-      query GetCategoryGroups {
-        categoryGroups {
-          id
-          name
-          type
-          categories {
-            id
-            name
-            icon
-            color
-          }
-        }
-      }
-    `
-
     const data = await this.graphql.query<{
       categoryGroups: CategoryGroup[]
-    }>(query)
+    }>(GET_CATEGORY_GROUPS)
 
     return data.categoryGroups
   }
@@ -1235,22 +1204,11 @@ export class TransactionsAPIImpl implements TransactionsAPI {
   }
 
   async getTransactionTags(): Promise<TransactionTag[]> {
-    const query = `
-      query GetTransactionTags {
-        transactionTags {
-          id
-          name
-          color
-          transactionCount
-        }
-      }
-    `
-
     const data = await this.graphql.query<{
-      transactionTags: TransactionTag[]
-    }>(query)
+      householdTransactionTags: TransactionTag[]
+    }>(GET_TRANSACTION_TAGS, { includeTransactionCount: true })
 
-    return data.transactionTags
+    return data.householdTransactionTags
   }
 
   async createTransactionTag(data: CreateTransactionTagInput): Promise<TransactionTag> {
@@ -1328,21 +1286,9 @@ export class TransactionsAPIImpl implements TransactionsAPI {
   async getMerchants(options: GetMerchantsOptions = {}): Promise<Merchant[]> {
     const { search, limit = 100 } = options
 
-    const query = `
-      query GetMerchants($search: String, $limit: Int) {
-        merchants(search: $search, limit: $limit) {
-          id
-          name
-          transactionCount
-          totalAmount
-          logoUrl
-        }
-      }
-    `
-
     const data = await this.graphql.query<{
       merchants: Merchant[]
-    }>(query, { search, limit })
+    }>(GET_MERCHANTS, { search, limit })
 
     return data.merchants
   }

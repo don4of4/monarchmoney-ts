@@ -94,7 +94,8 @@ export class MonarchClient {
       this.config.baseURL,
       this.auth,
       this.cache,
-      this.config.timeout
+      this.config.timeout,
+      this.config.rateLimit
     )
 
     // Initialize API modules
@@ -263,7 +264,7 @@ export class MonarchClient {
 
   setTimeout(timeoutMs: number): void {
     this.config.timeout = timeoutMs
-    // Note: We'd need to recreate the GraphQL client to apply the new timeout
+    this.graphql.setTimeout(timeoutMs)
     logger.info(`Timeout updated to ${timeoutMs}ms`)
   }
 

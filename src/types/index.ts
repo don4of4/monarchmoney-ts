@@ -160,6 +160,7 @@ export interface TransactionTag {
   name: string
   color?: string
   order?: number
+  transactionCount?: number
   isDefault?: boolean
   createdAt?: string
   updatedAt?: string

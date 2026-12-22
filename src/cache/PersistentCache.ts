@@ -21,7 +21,7 @@ export class PersistentCache {
   private encryptionKey: string
   private cacheDir: string
   private cacheFile: string
-  private saveScheduled = false
+  private saveTimer?: NodeJS.Timeout
 
   constructor(encryptionKey?: string, cacheDir?: string) {
     this.encryptionKey = encryptionKey || this.generateOrGetKey()
@@ -79,19 +79,21 @@ export class PersistentCache {
   }
 
   private scheduleSave(): void {
-    if (this.saveScheduled) return
-    
-    this.saveScheduled = true
-    setTimeout(() => {
-      try {
-        const data = JSON.stringify(this.cacheIndex)
-        const encryptedData = EncryptionService.encrypt(data, this.encryptionKey)
-        fs.writeFileSync(this.cacheFile, encryptedData, { mode: 0o600 })
-      } catch (error) {
-        logger.error('Failed to save cache to file', error)
-      }
-      this.saveScheduled = false
-    }, 1000) // Debounce saves by 1 second
+    if (this.saveTimer) return
+
+    this.saveTimer = setTimeout(() => this.saveNow(), 1000) // Debounce saves by 1 second
+  }
+
+  private saveNow(): void {
+    clearTimeout(this.saveTimer)
+    this.saveTimer = undefined
+    try {
+      const data = JSON.stringify(this.cacheIndex)
+      const encryptedData = EncryptionService.encrypt(data, this.encryptionKey)
+      fs.writeFileSync(this.cacheFile, encryptedData, { mode: 0o600 })
+    } catch (error) {
+      logger.error('Failed to save cache to file', error)
+    }
   }
 
   set<T>(key: string, value: T, ttlMs: number = 3600000): void {
@@ -161,7 +163,9 @@ export class PersistentCache {
   clear(): void {
     const count = Object.keys(this.cacheIndex).length
     this.cacheIndex = {}
-    this.scheduleSave()
+    // Write at once: a script may exit before a scheduled save runs, and the next
+    // process would then read the old entries back from disk
+    this.saveNow()
     logger.debug(`Persistent cache CLEAR: Removed ${count} entries`)
   }
 
@@ -278,14 +282,8 @@ export class PersistentCache {
 
   close(): void {
     // Force save any pending changes
-    if (this.saveScheduled) {
-      try {
-        const data = JSON.stringify(this.cacheIndex)
-        const encryptedData = EncryptionService.encrypt(data, this.encryptionKey)
-        fs.writeFileSync(this.cacheFile, encryptedData, { mode: 0o600 })
-      } catch (error) {
-        logger.error('Failed to save cache on close', error)
-      }
+    if (this.saveTimer) {
+      this.saveNow()
     }
     logger.debug('Persistent cache closed')
   }

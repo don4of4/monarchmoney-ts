@@ -34,6 +34,8 @@ export interface MFAOptions {
   code: string
 }
 
+const VALIDATION_TIMEOUT_MS = 30000
+
 export class AuthenticationService {
   private baseUrl: string
   private sessionStorage: SessionStorage
@@ -125,21 +127,13 @@ export class AuthenticationService {
 
             logger.warn(`CAPTCHA required (attempt ${captchaRetryCount}/${maxCaptchaRetries})`)
             
-            try {
-              await CaptchaHandler.handleCaptchaRequired(interactive)
-              
-              // Wait before retrying
-              const delay = CaptchaHandler.getCaptchaRetryDelay(captchaRetryCount)
-              logger.info(`Waiting ${delay}ms before retry...`)
-              await new Promise(resolve => setTimeout(resolve, delay))
-              
-              // Continue to next attempt
-              continue
-              
-            } catch (captchaError) {
-              // User declined to handle CAPTCHA or non-interactive mode
-              throw captchaError
-            }
+            // Throws if the user declines or the login is not interactive
+            await CaptchaHandler.handleCaptchaRequired(interactive)
+
+            // Wait before retrying
+            const delay = CaptchaHandler.getCaptchaRetryDelay(captchaRetryCount)
+            logger.info(`Waiting ${delay}ms before retry...`)
+            await new Promise(resolve => setTimeout(resolve, delay))
           } else {
             // Non-CAPTCHA error, throw immediately
             logger.error('Login failed', error)
@@ -254,7 +248,8 @@ export class AuthenticationService {
         },
         body: JSON.stringify({
           query: 'query { me { id email } }'
-        })
+        }),
+        signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS)
       })
 
       if (response.status === 401 || response.status === 403) {
