@@ -1,4 +1,5 @@
 import { GraphQLClient } from '../../client/graphql'
+import { GET_CATEGORY_GROUPS, GET_TRANSACTION_TAGS } from '../../client/graphql/operations'
 import {
   TransactionCategory,
   CategoryGroup,
@@ -284,35 +285,12 @@ export class CategoriesAPIImpl implements CategoriesAPI {
   // Category groups methods
   async getCategoryGroups(): Promise<CategoryGroup[]> {
     logger.debug('Fetching all category groups')
-    
-    const query = `
-      query GetTransactionCategoryGroups {
-        transactionCategoryGroups {
-          id
-          name
-          displayName
-          color
-          icon
-          order
-          isDefault
-          categories {
-            id
-            name
-            displayName
-            color
-            icon
-          }
-          createdAt
-          updatedAt
-        }
-      }
-    `
 
     const result = await this.graphql.query<{
-      transactionCategoryGroups: CategoryGroup[]
-    }>(query)
+      categoryGroups: CategoryGroup[]
+    }>(GET_CATEGORY_GROUPS)
 
-    return result.transactionCategoryGroups || []
+    return result.categoryGroups || []
   }
 
   async getCategoryGroupById(groupId: string): Promise<CategoryGroup> {
@@ -357,26 +335,12 @@ export class CategoriesAPIImpl implements CategoriesAPI {
   // Tags management methods
   async getTags(): Promise<TransactionTag[]> {
     logger.debug('Fetching all transaction tags')
-    
-    const query = `
-      query GetTransactionTags {
-        transactionTags {
-          id
-          name
-          color
-          order
-          isDefault
-          createdAt
-          updatedAt
-        }
-      }
-    `
 
     const result = await this.graphql.query<{
-      transactionTags: TransactionTag[]
-    }>(query)
+      householdTransactionTags: TransactionTag[]
+    }>(GET_TRANSACTION_TAGS)
 
-    return result.transactionTags || []
+    return result.householdTransactionTags || []
   }
 
   async getTagById(tagId: string): Promise<TransactionTag> {

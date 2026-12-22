@@ -1,8 +1,11 @@
-import fetch from 'node-fetch'
+import { createHash } from 'crypto'
+import fetch, { Headers } from 'node-fetch'
 import { 
   logger, 
   MonarchGraphQLError, 
   MonarchAPIError,
+  MonarchRateLimitError,
+  MonarchTimeoutError,
   handleHTTPResponse, 
   retryWithBackoff 
 } from '../../utils'
@@ -17,6 +20,13 @@ export interface GraphQLRequestOptions {
   retries?: number
 }
 
+export interface RateLimitConfig {
+  requestsPerMinute: number
+  burstLimit: number
+}
+
+const RATE_WINDOW_MS = 60000
+
 export class GraphQLClient {
   private baseUrl: string
   private auth: AuthenticationService
@@ -24,12 +34,15 @@ export class GraphQLClient {
   private timeout: number
   private lastRequestTime = 0
   private readonly minRequestInterval = 250 // 250ms for more human-like behavior
-  private readonly burstLimit = 5 // Max requests in burst
+  private readonly rateLimitConfig: RateLimitConfig
   private requestTimes: number[] = []
+  private nextSteadySlot = 0
+  private rateLimitQueue: Promise<void> = Promise.resolve()
+  private cacheGeneration = 0
   
   // Enhanced performance features
   private requestDeduplication = new Map<string, Promise<unknown>>()
-  private requestQueue: Array<{ resolve: Function; reject: Function; execute: Function }> = []
+  private requestQueue: Array<() => Promise<void>> = []
   private isProcessingQueue = false
   private readonly maxConcurrentRequests = 3
   private activeRequestCount = 0
@@ -38,12 +51,21 @@ export class GraphQLClient {
     baseUrl: string,
     auth: AuthenticationService,
     cache?: MultiLevelCache,
-    timeout: number = 30000
+    timeout: number = 30000,
+    rateLimit: RateLimitConfig = { requestsPerMinute: 60, burstLimit: 10 }
   ) {
     this.baseUrl = `${baseUrl}/graphql`
     this.auth = auth
     this.cache = cache
     this.timeout = timeout
+    this.rateLimitConfig = {
+      requestsPerMinute: Math.max(1, rateLimit.requestsPerMinute),
+      burstLimit: Math.max(1, rateLimit.burstLimit)
+    }
+  }
+
+  setTimeout(timeoutMs: number): void {
+    this.timeout = timeoutMs
   }
 
   async query<T = unknown>(
@@ -78,6 +100,8 @@ export class GraphQLClient {
       return this.requestDeduplication.get(deduplicationKey) as Promise<T>
     }
 
+    const generation = this.cacheGeneration
+
     // Create and store deduplication promise
     const requestPromise = this.executeWithQueue<T>(async () => {
       return retryWithBackoff(async () => {
@@ -90,8 +114,8 @@ export class GraphQLClient {
     try {
       const result = await requestPromise
 
-      // Cache result
-      if (cacheKey && this.cache && result) {
+      // Cache result, unless a mutation ran while it was being fetched
+      if (cacheKey && this.cache && result && generation === this.cacheGeneration) {
         this.cache.set(cacheKey, result, cacheTTL)
         logger.debug(`GraphQL cache SET: ${cacheKey}`)
       }
@@ -99,7 +123,9 @@ export class GraphQLClient {
       return result
     } finally {
       // Clean up deduplication entry
-      this.requestDeduplication.delete(deduplicationKey)
+      if (this.requestDeduplication.get(deduplicationKey) === requestPromise) {
+        this.requestDeduplication.delete(deduplicationKey)
+      }
     }
   }
 
@@ -110,127 +136,79 @@ export class GraphQLClient {
   ): Promise<T> {
     const { timeout = this.timeout, retries = 3 } = options
 
-    // Execute mutation with queue management
-    const result = await this.executeWithQueue<T>(async () => {
-      return retryWithBackoff(async () => {
-        return this.executeQuery<T>(mutation, variables, timeout)
-      }, retries)
-    })
-
-    // Invalidate related cache entries for mutations
-    if (this.cache) {
-      this.invalidateMutationCache(mutation, variables)
+    try {
+      // A 5xx or a timeout does not say whether the change was applied, and sending
+      // it again could apply it twice. Only a 429 is certain not to have run.
+      return await this.executeWithQueue<T>(async () => {
+        return retryWithBackoff(async () => {
+          return this.executeQuery<T>(mutation, variables, timeout)
+        }, retries, undefined, undefined, error => error instanceof MonarchRateLimitError)
+      })
+    } catch (error) {
+      if (error instanceof MonarchTimeoutError) {
+        throw new MonarchTimeoutError(`${error.message}. The change may still have been applied; check before trying again`)
+      }
+      throw error
+    } finally {
+      this.invalidateCacheAfterMutation()
     }
-
-    return result
   }
 
-  private async rateLimit(): Promise<void> {
+  /**
+   * Wait for the next request slot. Callers are served strictly one after the
+   * other, so concurrent requests cannot all claim the same slot.
+   */
+  private rateLimit(): Promise<void> {
+    const turn = this.rateLimitQueue.then(() => this.takeRequestSlot())
+    this.rateLimitQueue = turn
+    return turn
+  }
+
+  private async takeRequestSlot(): Promise<void> {
+    const { requestsPerMinute, burstLimit } = this.rateLimitConfig
+    const refillInterval = RATE_WINDOW_MS / requestsPerMinute
     const now = Date.now()
-    
-    // Clean old request times (older than 1 minute)
-    this.requestTimes = this.requestTimes.filter(time => now - time < 60000)
-    
-    // Check burst limit - if we've made too many requests recently, wait longer
-    if (this.requestTimes.length >= this.burstLimit) {
-      const oldestRecentRequest = Math.min(...this.requestTimes)
-      const waitTime = 60000 - (now - oldestRecentRequest) + 100 // Wait until burst window resets
-      if (waitTime > 0) {
-        logger.debug(`Rate limit burst protection: waiting ${waitTime}ms`)
-        await new Promise(resolve => setTimeout(resolve, waitTime))
-      }
+
+    this.requestTimes = this.requestTimes.filter(time => now - time < RATE_WINDOW_MS)
+
+    // Up to burstLimit requests may run ahead of the steady rate
+    const burstReadyAt = this.nextSteadySlot - (burstLimit - 1) * refillInterval
+    // Never more than requestsPerMinute in any one minute, burst included
+    const windowReadyAt = this.requestTimes.length >= requestsPerMinute
+      ? this.requestTimes[this.requestTimes.length - requestsPerMinute] + RATE_WINDOW_MS
+      : 0
+    // Keep requests apart, with some randomness to make it more human-like
+    const spacingReadyAt = this.lastRequestTime + this.minRequestInterval + Math.random() * 50
+
+    const waitTime = Math.max(burstReadyAt, windowReadyAt, spacingReadyAt) - now
+    if (waitTime > 0) {
+      logger.debug(`Rate limit: waiting ${Math.ceil(waitTime)}ms`)
+      await new Promise(resolve => setTimeout(resolve, Math.ceil(waitTime)))
     }
-    
-    // Standard rate limiting
-    const timeSinceLastRequest = now - this.lastRequestTime
-    if (timeSinceLastRequest < this.minRequestInterval) {
-      const sleepTime = this.minRequestInterval - timeSinceLastRequest
-      logger.debug(`Rate limit: waiting ${sleepTime}ms`)
-      await new Promise(resolve => setTimeout(resolve, sleepTime))
-    }
-    
-    // Add some randomness to make it more human-like (±50ms)
-    const jitter = Math.random() * 100 - 50
-    if (jitter > 0) {
-      await new Promise(resolve => setTimeout(resolve, jitter))
-    }
-    
+
     this.lastRequestTime = Date.now()
     this.requestTimes.push(this.lastRequestTime)
+    this.nextSteadySlot = Math.max(this.lastRequestTime, this.nextSteadySlot) + refillInterval
   }
 
   private async executeQuery<T>(
     query: string,
     variables?: Record<string, unknown>,
-    _timeout?: number
+    timeout: number = this.timeout
   ): Promise<T> {
-    // Add rate limiting BEFORE the request like Python library
-    await this.rateLimit()
-    
-    // Ensure we have a valid session
-    await this.auth.ensureValidSession()
-    
-    const token = this.auth.getToken()
-    const deviceUuid = this.auth.getDeviceUuid()
-    
-    if (!token) {
-      throw new MonarchAPIError('No authentication token available')
-    }
-
-    const requestBody = {
+    const response = await this.send({
       query: query.trim(),
       variables: variables || {},
       operationName: null // The web UI sends null for operationName when not specified
-    }
-
-    const requestHeaders = {
-      'Content-Type': 'application/json',
-      'Authorization': `Token ${token}`,
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36',
-      'Accept': 'application/json',
-      'Client-Platform': 'web', // Fixed: match Python case exactly
-      'Origin': 'https://app.monarchmoney.com',
-      'device-uuid': deviceUuid || this.auth.getDeviceUuid() || 'unknown',
-      'x-cio-client-platform': 'web',
-      'x-cio-site-id': '2598be4aa410159198b2',
-      'x-gist-user-anonymous': 'false'
-    }
-
-    // Debug: Log GraphQL request details
-    const safeHeaders = { ...requestHeaders }
-    if (safeHeaders.Authorization) {
-      safeHeaders.Authorization = 'Token ***'
-    }
-    logger.debug('GraphQL Request Details:', {
-      url: this.baseUrl,
-      headers: safeHeaders,
-      body: requestBody
-    })
-
-    const response = await fetch(this.baseUrl, {
-      method: 'POST',
-      headers: requestHeaders,
-      body: JSON.stringify(requestBody)
-    })
+    }, timeout)
 
     // Debug: Log response details
     logger.debug(`GraphQL Response: ${response.status} ${response.statusText}`)
+    logger.debug('GraphQL Response Body:', response.text)
 
-    // Get response text first to log it, then handle errors
-    const responseText = await response.text()
-    logger.debug('GraphQL Response Body:', responseText)
+    handleHTTPResponse(response)
 
-    if (response.status >= 400) {
-      handleHTTPResponse(response)
-    }
-
-    let data: GraphQLResponse<T>
-    try {
-      data = JSON.parse(responseText) as GraphQLResponse<T>
-    } catch (parseError) {
-      logger.error('Failed to parse GraphQL response as JSON:', parseError)
-      throw new MonarchAPIError(`Invalid JSON response: ${responseText}`)
-    }
+    const data = this.parseResponse<T>(response.text)
 
     if (data.errors && data.errors.length > 0) {
       this.handleGraphQLErrors(data.errors)
@@ -241,6 +219,77 @@ export class GraphQLClient {
     }
 
     return data.data
+  }
+
+  /** Send one request and read the whole response, giving up after `timeout` ms. */
+  private async send(
+    requestBody: Record<string, unknown>,
+    timeout: number
+  ): Promise<{ status: number; statusText: string; headers: Headers; text: string }> {
+    // Add rate limiting BEFORE the request like Python library
+    await this.rateLimit()
+
+    // Ensure we have a valid session
+    await this.auth.ensureValidSession()
+
+    const token = this.auth.getToken()
+    if (!token) {
+      throw new MonarchAPIError('No authentication token available')
+    }
+
+    const requestHeaders = {
+      'Content-Type': 'application/json',
+      'Authorization': `Token ${token}`,
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36',
+      'Accept': 'application/json',
+      'Client-Platform': 'web',
+      'Origin': 'https://app.monarch.com',
+      'monarch-client': 'monarch-core-web-app-graphql',
+      'monarch-client-version': 'v1.0.1483',
+      'device-uuid': this.auth.getDeviceUuid() || 'unknown',
+      'x-cio-client-platform': 'web',
+      'x-cio-site-id': '2598be4aa410159198b2',
+      'x-gist-user-anonymous': 'false'
+    }
+
+    logger.debug('GraphQL Request Details:', {
+      url: this.baseUrl,
+      headers: { ...requestHeaders, Authorization: 'Token ***' },
+      body: requestBody
+    })
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeout)
+    try {
+      const response = await fetch(this.baseUrl, {
+        method: 'POST',
+        headers: requestHeaders,
+        body: JSON.stringify(requestBody),
+        signal: controller.signal
+      })
+      return {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+        text: await response.text()
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new MonarchTimeoutError(`Request timeout: no complete response within ${timeout}ms`)
+      }
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private parseResponse<T>(responseText: string): GraphQLResponse<T> {
+    try {
+      return JSON.parse(responseText) as GraphQLResponse<T>
+    } catch (parseError) {
+      logger.error('Failed to parse GraphQL response as JSON:', parseError)
+      throw new MonarchAPIError(`Invalid JSON response: ${responseText}`)
+    }
   }
 
   private handleGraphQLErrors(errors: GraphQLError[]): never {
@@ -267,7 +316,9 @@ export class GraphQLClient {
     operation: string,
     variables?: Record<string, unknown>
   ): string {
-    const operationName = this.extractOperationName(operation) || type
+    // Different queries share an operation name, so the text is part of the key
+    const textHash = createHash('sha256').update(operation).digest('hex').slice(0, 16)
+    const operationName = `${this.extractOperationName(operation) || type}#${textHash}`
     
     if (!variables || Object.keys(variables).length === 0) {
       return operationName
@@ -290,57 +341,16 @@ export class GraphQLClient {
     return match ? match[1] : null
   }
 
-  private invalidateMutationCache(mutation: string, variables?: Record<string, unknown>): void {
-    if (!this.cache) return
-
-    const operationName = this.extractOperationName(mutation)
-    if (!operationName) return
-
-    // Invalidation patterns based on mutation type
-    const invalidationPatterns: string[] = []
-
-    if (operationName.toLowerCase().includes('transaction')) {
-      invalidationPatterns.push(
-        '^GetTransactions',
-        '^GetTransactionsSummary',
-        '^GetCashflow'
-      )
-
-      // If account-specific, invalidate account-related cache
-      if (variables?.accountId) {
-        invalidationPatterns.push(`GetAccount.*${variables.accountId}`)
-      }
-    }
-
-    if (operationName.toLowerCase().includes('account')) {
-      invalidationPatterns.push(
-        '^GetAccounts',
-        '^GetNetWorth',
-        '^GetAccountHistory'
-      )
-    }
-
-    if (operationName.toLowerCase().includes('budget')) {
-      invalidationPatterns.push(
-        '^GetBudgets',
-        '^GetCashflow'
-      )
-    }
-
-    if (operationName.toLowerCase().includes('category')) {
-      invalidationPatterns.push(
-        '^GetTransactionCategories',
-        '^GetCategoryGroups'
-      )
-    }
-
-    // Execute invalidations
-    for (const pattern of invalidationPatterns) {
-      const invalidated = this.cache.invalidatePattern(new RegExp(pattern))
-      if (invalidated > 0) {
-        logger.debug(`Invalidated ${invalidated} cache entries matching ${pattern}`)
-      }
-    }
+  /**
+   * Drop every cached response once a mutation has been sent. One change can show
+   * up in any query (a rule edit alters rules, transactions, budgets and cash flow).
+   * Reads still in flight may hold data from before the change, so they are neither
+   * cached nor shared with later callers.
+   */
+  private invalidateCacheAfterMutation(): void {
+    this.cacheGeneration++
+    this.requestDeduplication.clear()
+    this.cache?.clear()
   }
 
   // Batch multiple queries
@@ -352,8 +362,6 @@ export class GraphQLClient {
     }>,
     options: GraphQLRequestOptions = {}
   ): Promise<T[]> {
-    const { timeout: _timeout = this.timeout, retries: _retries = 3 } = options
-
     // Execute queries in parallel
     const promises = queries.map(({ query, variables, operationName: _operationName }) => 
       this.query<T>(query, variables, { ...options, cache: false })
@@ -389,41 +397,19 @@ export class GraphQLClient {
     query: string,
     variables?: Record<string, unknown>
   ): Promise<GraphQLResponse<T>> {
-    // Add rate limiting BEFORE the request like Python library
-    await this.rateLimit()
-    
-    await this.auth.ensureValidSession()
-    
-    const token = this.auth.getToken()
-    const deviceUuid = this.auth.getDeviceUuid()
-    
-    if (!token) {
-      throw new MonarchAPIError('No authentication token available')
-    }
-
-    const response = await fetch(this.baseUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Token ${token}`,
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36',
-        'Accept': 'application/json',
-        'Client-Platform': 'web', // Fixed: match Python case exactly
-        'Origin': 'https://app.monarchmoney.com',
-        'device-uuid': deviceUuid || this.auth.getDeviceUuid() || 'unknown',
-        'x-cio-client-platform': 'web',
-        'x-cio-site-id': '2598be4aa410159198b2',
-        'x-gist-user-anonymous': 'false'
-      },
-      body: JSON.stringify({
+    const isMutation = /^\s*mutation\b/.test(query)
+    try {
+      const response = await this.send({
         query: query.trim(),
         variables: variables || {}
-      })
-    })
+      }, this.timeout)
 
-    handleHTTPResponse(response)
+      handleHTTPResponse(response)
 
-    return await response.json() as GraphQLResponse<T>
+      return this.parseResponse<T>(response.text)
+    } finally {
+      if (isMutation) this.invalidateCacheAfterMutation()
+    }
   }
 
   // Clear all cached GraphQL responses
@@ -449,16 +435,12 @@ export class GraphQLClient {
 
     // Otherwise queue the request
     return new Promise<T>((resolve, reject) => {
-      this.requestQueue.push({
-        resolve,
-        reject,
-        execute: async () => {
-          try {
-            const result = await execute()
-            resolve(result)
-          } catch (error) {
-            reject(error)
-          }
+      this.requestQueue.push(async () => {
+        try {
+          const result = await execute()
+          resolve(result)
+        } catch (error) {
+          reject(error)
         }
       })
     })
@@ -478,7 +460,7 @@ export class GraphQLClient {
         this.activeRequestCount++
         
         // Execute request asynchronously
-        request.execute().finally(() => {
+        request().finally(() => {
           this.activeRequestCount--
           // Continue processing queue
           setImmediate(() => this.processQueue())

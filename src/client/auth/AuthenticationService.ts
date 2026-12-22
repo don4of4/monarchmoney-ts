@@ -34,6 +34,8 @@ export interface MFAOptions {
   code: string
 }
 
+const VALIDATION_TIMEOUT_MS = 30000
+
 export class AuthenticationService {
   private baseUrl: string
   private sessionStorage: SessionStorage
@@ -41,7 +43,7 @@ export class AuthenticationService {
   private readonly minRequestInterval = 300 // 300ms for more human-like auth requests
   private loginInProgress = false
   constructor(
-    baseUrl: string = 'https://api.monarchmoney.com',
+    baseUrl: string = 'https://api.monarch.com',
     sessionStorage?: SessionStorage
   ) {
     this.baseUrl = baseUrl
@@ -125,21 +127,13 @@ export class AuthenticationService {
 
             logger.warn(`CAPTCHA required (attempt ${captchaRetryCount}/${maxCaptchaRetries})`)
             
-            try {
-              await CaptchaHandler.handleCaptchaRequired(interactive)
-              
-              // Wait before retrying
-              const delay = CaptchaHandler.getCaptchaRetryDelay(captchaRetryCount)
-              logger.info(`Waiting ${delay}ms before retry...`)
-              await new Promise(resolve => setTimeout(resolve, delay))
-              
-              // Continue to next attempt
-              continue
-              
-            } catch (captchaError) {
-              // User declined to handle CAPTCHA or non-interactive mode
-              throw captchaError
-            }
+            // Throws if the user declines or the login is not interactive
+            await CaptchaHandler.handleCaptchaRequired(interactive)
+
+            // Wait before retrying
+            const delay = CaptchaHandler.getCaptchaRetryDelay(captchaRetryCount)
+            logger.info(`Waiting ${delay}ms before retry...`)
+            await new Promise(resolve => setTimeout(resolve, delay))
           } else {
             // Non-CAPTCHA error, throw immediately
             logger.error('Login failed', error)
@@ -247,11 +241,15 @@ export class AuthenticationService {
           'Content-Type': 'application/json',
           'Authorization': `Token ${token}`,
           'User-Agent': this.getUserAgent(),
-          'Origin': 'https://app.monarchmoney.com'
+          'Origin': 'https://app.monarch.com',
+          'monarch-client': 'monarch-core-web-app-graphql',
+          'monarch-client-version': 'v1.0.1483',
+          'Client-Platform': 'web',
         },
         body: JSON.stringify({
           query: 'query { me { id email } }'
-        })
+        }),
+        signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS)
       })
 
       if (response.status === 401 || response.status === 403) {
@@ -381,7 +379,9 @@ export class AuthenticationService {
         'Content-Type': 'application/json',
         'User-Agent': this.getUserAgent(),
         'device-uuid': deviceUuid,
-        'Origin': 'https://app.monarchmoney.com',
+        'Origin': 'https://app.monarch.com',
+        'monarch-client': 'monarch-core-web-app-graphql',
+        'monarch-client-version': 'v1.0.1483',
         'x-cio-client-platform': 'web',
         'x-cio-site-id': '2598be4aa410159198b2',
         'x-gist-user-anonymous': 'false'
@@ -398,7 +398,9 @@ export class AuthenticationService {
         'Content-Type': 'application/json',
         'User-Agent': this.getUserAgent(),
         'device-uuid': deviceUuid,
-        'Origin': 'https://app.monarchmoney.com',
+        'Origin': 'https://app.monarch.com',
+        'monarch-client': 'monarch-core-web-app-graphql',
+        'monarch-client-version': 'v1.0.1483',
         'x-cio-client-platform': 'web',
         'x-cio-site-id': '2598be4aa410159198b2',
         'x-gist-user-anonymous': 'false'
@@ -483,11 +485,13 @@ export class AuthenticationService {
       method: 'POST',
       headers: {
         'Accept': 'application/json',
-        'Client-Platform': 'web', // Fixed: match Python case exactly
+        'Client-Platform': 'web',
         'Content-Type': 'application/json',
         'User-Agent': this.getUserAgent(),
         'device-uuid': deviceUuid,
-        'Origin': 'https://app.monarchmoney.com',
+        'Origin': 'https://app.monarch.com',
+        'monarch-client': 'monarch-core-web-app-graphql',
+        'monarch-client-version': 'v1.0.1483',
         'x-cio-client-platform': 'web',
         'x-cio-site-id': '2598be4aa410159198b2',
         'x-gist-user-anonymous': 'false'

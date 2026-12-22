@@ -70,9 +70,9 @@ describe('MonarchClient', () => {
   })
 
   describe('caching', () => {
-    it('should initialize with caching disabled by default', () => {
+    it('should initialize with caching enabled by default', () => {
       const client = new MonarchClient()
-      expect((client as any).cache).toBeUndefined()
+      expect((client as any).cache).toBeDefined()
     })
 
     it('should initialize with caching when enabled', () => {
@@ -100,19 +100,27 @@ describe('MonarchClient', () => {
     it('should have transactions API with all methods', () => {
       const transactions = client.transactions
       expect(typeof transactions.getTransactions).toBe('function')
-      expect(typeof transactions.getTransactionById).toBe('function')
+      expect(typeof transactions.getTransactionDetails).toBe('function')
       expect(typeof transactions.createTransaction).toBe('function')
       expect(typeof transactions.updateTransaction).toBe('function')
       expect(typeof transactions.deleteTransaction).toBe('function')
     })
 
+    it('should have transaction rules CRUD methods', () => {
+      const transactions = client.transactions
+      expect(typeof transactions.getTransactionRules).toBe('function')
+      expect(typeof transactions.createTransactionRule).toBe('function')
+      expect(typeof transactions.updateTransactionRule).toBe('function')
+      expect(typeof transactions.deleteTransactionRule).toBe('function')
+      expect(typeof transactions.updateTransactionRuleOrder).toBe('function')
+      expect(typeof transactions.deleteAllTransactionRules).toBe('function')
+    })
+
     it('should have budgets API with all methods', () => {
       const budgets = client.budgets
-      expect(typeof budgets.getBudgetData).toBe('function')
-      expect(typeof budgets.getCategoryGroups).toBe('function')
+      expect(typeof budgets.getBudgets).toBe('function')
       expect(typeof budgets.getGoals).toBe('function')
       expect(typeof budgets.getCashFlow).toBe('function')
-      expect(typeof budgets.getGoals).toBe('function')
       expect(typeof budgets.getBills).toBe('function')
     })
   })
