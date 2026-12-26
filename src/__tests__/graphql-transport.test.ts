@@ -283,6 +283,18 @@ describe('account balances and categories', () => {
     ])
   })
 
+  it('getHoldings lists the securities of every account, or of one', async () => {
+    const holding = (id: string, account: string) => ({ id, name: id, account: { id: account, displayName: account } })
+    const { graphql } = api({ portfolio: { aggregateHoldings: { edges: [
+      { node: { holdings: [holding('h1', '111111'), holding('h2', '222222')] } },
+      { node: { holdings: [holding('h3', '111111')] } }
+    ] } } })
+    const accounts = new AccountsAPIImpl(graphql)
+
+    expect((await accounts.getHoldings()).map(h => h.id)).toEqual(['h1', 'h2', 'h3'])
+    expect((await accounts.getHoldings('111111')).map(h => h.id)).toEqual(['h1', 'h3'])
+  })
+
   it('both category reads send the same query', async () => {
     const { graphql, query } = api({ categories: [] })
     await new CategoriesAPIImpl(graphql).getCategories()

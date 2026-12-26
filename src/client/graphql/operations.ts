@@ -110,6 +110,20 @@ export const GET_ACCOUNT_HISTORY = `
   }
 `;
 
+export const GET_HOLDINGS = `
+  query Web_GetPortfolio($portfolioInput: PortfolioInput) {
+    portfolio(input: $portfolioInput) {
+      aggregateHoldings {
+        edges {
+          node {
+            holdings { id type typeDisplay name ticker quantity value closingPrice closingPriceUpdatedAt account { id displayName } }
+          }
+        }
+      }
+    }
+  }
+`;
+
 export const GET_RECENT_BALANCES = `
   query Web_GetAccountsPageRecentBalance($startDate: Date) {
     accounts {

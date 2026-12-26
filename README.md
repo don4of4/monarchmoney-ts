@@ -264,13 +264,7 @@ npm run test:integration # Integration tests (requires credentials)
 
 ## 🚀 **CI/CD Pipeline**
 
-Automated testing across Node.js versions with:
-
-- **Unit Tests**: 37 tests covering optimization features
-- **Performance Tests**: Response time and size validation
-- **Security Audits**: Dependency vulnerability scanning
-- **Integration Tests**: Real API validation (when credentials provided)
-- **Coverage Enforcement**: 90%+ coverage requirements
+Every push to main and every pull request runs lint, type check, tests and build on Node 20 and 22, plus `npm audit`. This fork is not published to npm.
 
 ## 🛠️ **Development**
 
@@ -290,6 +284,19 @@ npm run lint
 # Run type checking
 npm run type-check
 ```
+
+## Known limitations
+
+Monarch changes its private API without notice. A read-only check on 2026-12-25 found that it answers these methods with HTTP 400:
+
+- `accounts`: `getTypeOptions`
+- `budgets`: `getGoals`, `getBills`, `getCashFlow`, `getCashFlowSummary`
+- `cashflow`: `getCashflow` (`getCashflowSummary` works)
+- `categories`: `getCategoryById` (`getCategories` works)
+- `insights`: `getInsights`, `getNetWorthHistory` (`accounts.getNetWorthHistory` works), `getNotifications`, `getSubscriptionDetails`
+- `transactions`: `getTransactionDetails`, `getTransactionSplits`, `getTransactionsSummary`, `getHiddenTransactions`, `getMerchantDetails`, `getEditMerchant`, `getCategoryDetails`, `getRecurringTransactions`, `getRecurringStreams` (`recurring.getRecurringStreams` works), `getAggregatedRecurringItems`, `getAllRecurringTransactionItems`, `getRecurringMerchantSearchStatus`
+
+Methods that change data were not checked, except that creating, updating, deleting and reordering transaction rules is in use. Manual holdings cannot be created or edited. [monarchmoney-ts-mcp](https://github.com/don4of4/monarchmoney-ts-mcp) has working queries for transaction details and cash flow by category.
 
 ## 📄 **License**
 

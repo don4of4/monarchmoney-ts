@@ -2,6 +2,7 @@ import { GraphQLClient } from '../../client/graphql'
 import {
   Account,
   AccountBalance,
+  AccountHolding,
   CreateAccountInput,
   UpdateAccountInput
 } from '../../types'
@@ -9,6 +10,7 @@ import {
   GET_ACCOUNT_DETAILS,
   GET_ACCOUNT_HISTORY,
   GET_ACCOUNT_TYPE_OPTIONS,
+  GET_HOLDINGS,
   GET_NET_WORTH_HISTORY,
   GET_RECENT_BALANCES
 } from '../../client/graphql/operations'
@@ -32,6 +34,8 @@ export interface AccountsAPI {
   getTypeOptions(): Promise<{ types: Array<{ id: number; name: string; display: string }>, subtypes: Array<{ id: number; name: string; display: string; typeId: number }> }>
   /** Signed daily balances of one account: all that Monarch has, or those within the dates. */
   getHistory(accountId: string, startDate?: string, endDate?: string): Promise<AccountBalance[]>
+  /** Securities held now, in every account or in one. */
+  getHoldings(accountId?: string): Promise<AccountHolding[]>
   getNetWorthHistory(startDate?: string, endDate?: string): Promise<Array<{ date: string; netWorth: number; assets: number; liabilities: number }>>
   createManualAccount(input: CreateAccountInput): Promise<Account>
   updateAccount(id: string, updates: UpdateAccountInput): Promise<Account>
@@ -168,6 +172,24 @@ export class AccountsAPIImpl implements AccountsAPI {
         .map(({ date, signedBalance }) => ({ accountId, date, balance: signedBalance }))
     } catch (error) {
       logger.error(`Failed to fetch account history for ${accountId}`, error)
+      throw error
+    }
+  }
+
+  async getHoldings(accountId?: string): Promise<AccountHolding[]> {
+    if (accountId !== undefined) validateAccountId(accountId)
+    logger.debug('Fetching holdings', { accountId })
+
+    try {
+      const response = await this.graphql.query<{
+        portfolio: { aggregateHoldings: { edges: Array<{ node: { holdings: AccountHolding[] } }> } }
+      }>(GET_HOLDINGS, { portfolioInput: {} }, { cache: true, cacheTTL: 300000 })
+
+      return response.portfolio.aggregateHoldings.edges
+        .flatMap(({ node }) => node.holdings)
+        .filter(({ account }) => accountId === undefined || account.id === accountId)
+    } catch (error) {
+      logger.error('Failed to fetch holdings', error)
       throw error
     }
   }
