@@ -204,7 +204,7 @@ export class InsightsAPIImpl implements InsightsAPI {
       }>(query, variables)
 
       return result.spinwheelCreditScoreSnapshots
-    } catch (error) {
+    } catch {
       // Return empty credit score data if the service is not available
       return {
         score: undefined,

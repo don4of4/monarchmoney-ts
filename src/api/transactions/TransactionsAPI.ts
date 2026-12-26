@@ -1,5 +1,6 @@
 import { GraphQLClient } from '../../client/graphql'
 import {
+  GET_CATEGORIES,
   GET_CATEGORY_GROUPS,
   GET_MERCHANTS,
   GET_TRANSACTION_TAGS,
@@ -1004,27 +1005,9 @@ export class TransactionsAPIImpl implements TransactionsAPI {
   }
 
   async getTransactionCategories(): Promise<TransactionCategory[]> {
-    const query = `
-      query GetCategories {
-        categories {
-          id
-          name
-          icon
-          color
-          group {
-            id
-            name
-            type
-          }
-          systemCategory
-          isHidden
-        }
-      }
-    `
-
     const data = await this.graphql.query<{
       categories: TransactionCategory[]
-    }>(query)
+    }>(GET_CATEGORIES)
 
     return data.categories
   }

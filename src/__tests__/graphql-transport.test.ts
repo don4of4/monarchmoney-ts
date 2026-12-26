@@ -11,6 +11,7 @@ import { AddressInfo } from 'net'
 import { MemoryCache, MultiLevelCache, PersistentCache } from '../cache'
 import { AuthenticationService } from '../client/auth'
 import { GraphQLClient, RateLimitConfig } from '../client/graphql'
+import { AccountsAPIImpl } from '../api/accounts'
 import { CategoriesAPIImpl } from '../api/categories'
 import { TransactionsAPIImpl } from '../api/transactions'
 
@@ -218,6 +219,75 @@ describe('GraphQLClient transport', () => {
       expect(requests[requests.length - 1].variables).toEqual({ search: 'sh', limit: 5 })
       await expect(transactions.getTransactionsSummaryCard()).resolves.toEqual({ totalTransactions: 42 })
     })
+  })
+})
+
+describe('account balances and categories', () => {
+  const api = (data: unknown) => {
+    const query = jest.fn().mockResolvedValue(data)
+    return { query, graphql: { query } as unknown as GraphQLClient }
+  }
+  const id = '123456789'
+
+  it('getHistory returns every day within the dates', async () => {
+    const { graphql, query } = api({
+      account: { id },
+      snapshots: [
+        { date: '2026-10-31', signedBalance: 1 },
+        { date: '2026-11-01', signedBalance: -2 },
+        { date: '2026-11-02', signedBalance: 3 },
+        { date: '2026-11-03', signedBalance: 4 }
+      ]
+    })
+    const accounts = new AccountsAPIImpl(graphql)
+
+    expect(await accounts.getHistory(id, '2026-11-01', '2026-11-02')).toEqual([
+      { accountId: id, date: '2026-11-01', balance: -2 },
+      { accountId: id, date: '2026-11-02', balance: 3 }
+    ])
+    expect(query.mock.calls[0][1]).toEqual({ id })
+    expect(await accounts.getHistory(id)).toHaveLength(4)
+  })
+
+  it('getHistory rejects an account Monarch does not know', async () => {
+    const { graphql } = api({ account: null, snapshots: [] })
+    await expect(new AccountsAPIImpl(graphql).getHistory(id)).rejects.toThrow('not found')
+  })
+
+  it('getBalances dates each balance from the start date, across a clock change', async () => {
+    const { graphql, query } = api({
+      accounts: [
+        { id: 'a', recentBalances: [10, null, 12, 13] },
+        { id: 'b', recentBalances: [] }
+      ]
+    })
+
+    expect(await new AccountsAPIImpl(graphql).getBalances('2026-10-31', '2026-11-02')).toEqual([
+      { accountId: 'a', date: '2026-10-31', balance: 10 },
+      { accountId: 'a', date: '2026-11-02', balance: 12 }
+    ])
+    expect(query.mock.calls[0][1]).toEqual({ startDate: '2026-10-31' })
+  })
+
+  it('getBalances with only an end date returns that day', async () => {
+    const { graphql } = api({ accounts: [{ id: 'a', recentBalances: [10, 11] }] })
+    expect(await new AccountsAPIImpl(graphql).getBalances(undefined, '2026-11-02')).toEqual([
+      { accountId: 'a', date: '2026-11-02', balance: 10 }
+    ])
+  })
+
+  it('getBalances without dates returns the current balances', async () => {
+    const { graphql } = api({ accounts: [{ id: 'a', currentBalance: 7, isHidden: true }] })
+    expect(await new AccountsAPIImpl(graphql).getBalances()).toEqual([
+      { accountId: 'a', date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), balance: 7 }
+    ])
+  })
+
+  it('both category reads send the same query', async () => {
+    const { graphql, query } = api({ categories: [] })
+    await new CategoriesAPIImpl(graphql).getCategories()
+    await new TransactionsAPIImpl(graphql).getTransactionCategories()
+    expect(query.mock.calls[1][0]).toBe(query.mock.calls[0][0])
   })
 })
 

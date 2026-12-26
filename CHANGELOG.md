@@ -45,6 +45,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `accounts.getHistory` returns the daily balances Monarch holds instead of only today's
+- `accounts.getBalances` honours its dates
+- `transactions.getTransactionCategories` no longer gets HTTP 400
+
+### Removed
+- The npm release workflow: this fork is not published
+
 ### Planned
 - Additional API endpoints as they become available
 - Enhanced caching strategies

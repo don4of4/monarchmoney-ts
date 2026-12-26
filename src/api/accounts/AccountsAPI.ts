@@ -7,8 +7,10 @@ import {
 } from '../../types'
 import {
   GET_ACCOUNT_DETAILS,
+  GET_ACCOUNT_HISTORY,
   GET_ACCOUNT_TYPE_OPTIONS,
-  GET_NET_WORTH_HISTORY
+  GET_NET_WORTH_HISTORY,
+  GET_RECENT_BALANCES
 } from '../../client/graphql/operations'
 import { getQueryForVerbosity, VerbosityLevel } from '../../client/graphql/operations'
 import {
@@ -21,8 +23,14 @@ import {
 export interface AccountsAPI {
   getAll(options?: { includeHidden?: boolean; verbosity?: VerbosityLevel }): Promise<Account[]>
   getById(id: string): Promise<Account>
+  /**
+   * Signed balances of every account. Without dates: the current balance of
+   * each. With dates: one entry per account and day, through today unless
+   * endDate is given; endDate alone means that single day.
+   */
   getBalances(startDate?: string, endDate?: string): Promise<AccountBalance[]>
   getTypeOptions(): Promise<{ types: Array<{ id: number; name: string; display: string }>, subtypes: Array<{ id: number; name: string; display: string; typeId: number }> }>
+  /** Signed daily balances of one account: all that Monarch has, or those within the dates. */
   getHistory(accountId: string, startDate?: string, endDate?: string): Promise<AccountBalance[]>
   getNetWorthHistory(startDate?: string, endDate?: string): Promise<Array<{ date: string; netWorth: number; assets: number; liabilities: number }>>
   createManualAccount(input: CreateAccountInput): Promise<Account>
@@ -31,6 +39,13 @@ export interface AccountsAPI {
   requestRefresh(accountIds?: string[]): Promise<boolean>
   isRefreshComplete(refreshId?: string): Promise<boolean>
 }
+
+const localDate = (now = new Date()): string =>
+  [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+
+/** Whole days in UTC, so a clock change cannot shift the date. */
+const addDays = (date: string, days: number): string =>
+  new Date(Date.parse(date) + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 
 export class AccountsAPIImpl implements AccountsAPI {
   constructor(private graphql: GraphQLClient) {}
@@ -82,15 +97,30 @@ export class AccountsAPIImpl implements AccountsAPI {
     logger.debug('Fetching account balances', { startDate, endDate })
 
     try {
-      const accounts = await this.getAll({ includeHidden: true, verbosity: 'standard' }) as Account[]
+      if (!startDate && !endDate) {
+        const accounts = await this.getAll({ includeHidden: true, verbosity: 'standard' }) as Account[]
+        const today = localDate()
 
-      // For now, return current balances
-      // TODO: Implement actual balance history query
-      return accounts.map((account: Account) => ({
-        accountId: account.id,
-        date: new Date().toISOString().split('T')[0],
-        balance: account.currentBalance
-      }))
+        return accounts.map((account: Account) => ({
+          accountId: account.id,
+          date: today,
+          balance: account.currentBalance
+        }))
+      }
+
+      const start = (startDate ?? endDate) as string
+      const response = await this.graphql.query<{
+        accounts: Array<{ id: string; recentBalances: Array<number | null> | null }>
+      }>(GET_RECENT_BALANCES, { startDate: start }, { cache: true, cacheTTL: 300000 })
+
+      // recentBalances has one signed balance per day, from startDate through
+      // today. Accounts without a balance history have an empty list.
+      return response.accounts.flatMap(({ id, recentBalances }) =>
+        (recentBalances ?? []).flatMap((balance, day) => {
+          const date = addDays(start, day)
+          return balance === null || (endDate && date > endDate) ? [] : [{ accountId: id, date, balance }]
+        })
+      )
     } catch (error) {
       logger.error('Failed to fetch account balances', error)
       throw error
@@ -124,39 +154,18 @@ export class AccountsAPIImpl implements AccountsAPI {
     logger.debug(`Fetching account history: ${accountId}`, { startDate, endDate })
 
     try {
-      // Use the recent balances query pattern from HAR
-      const ACCOUNT_RECENT_BALANCES = `
-        query Web_GetAccountsPageRecentBalance($startDate: Date) {
-          accounts {
-            id
-            recentBalances(startDate: $startDate)
-            __typename
-          }
-        }
-      `
-
       const response = await this.graphql.query<{
-        accounts: Array<{
-          id: string
-          recentBalances: number[]
-        }>
-      }>(ACCOUNT_RECENT_BALANCES, { startDate }, { cache: true, cacheTTL: 300000 })
+        account: { id: string } | null
+        snapshots: Array<{ date: string; signedBalance: number }>
+      }>(GET_ACCOUNT_HISTORY, { id: accountId }, { cache: true, cacheTTL: 300000 })
 
-      // Find the specific account and format the response
-      const accountData = response.accounts.find(acc => acc.id === accountId)
-      if (!accountData) {
+      if (!response.account) {
         throw new Error(`Account ${accountId} not found`)
       }
 
-      // For now, return current balance as a single point since recentBalances format isn't clear
-      // TODO: Parse recentBalances array properly when we understand the format
-      const account = await this.getById(accountId)
-
-      return [{
-        accountId: account.id,
-        date: new Date().toISOString().split('T')[0],
-        balance: account.currentBalance
-      }]
+      return response.snapshots
+        .filter(({ date }) => (!startDate || date >= startDate) && (!endDate || date <= endDate))
+        .map(({ date, signedBalance }) => ({ accountId, date, balance: signedBalance }))
     } catch (error) {
       logger.error(`Failed to fetch account history for ${accountId}`, error)
       throw error
