@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `accounts.getHoldings`: securities held, by account
+
 ### Fixed
 - `accounts.getHistory` returns the daily balances Monarch holds instead of only today's
 - `accounts.getBalances` honours its dates
@@ -52,9 +55,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - The npm release workflow: this fork is not published
-
-### Planned
-- Additional API endpoints as they become available
-- Enhanced caching strategies
-- Performance optimizations
-- Additional authentication methods

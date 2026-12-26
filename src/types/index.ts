@@ -573,6 +573,20 @@ export interface UpdateGoalInput {
   currentAmount?: number
 }
 
+/** One security held in one account. */
+export interface AccountHolding {
+  id: string
+  type: string
+  typeDisplay: string
+  name: string
+  ticker: string | null
+  quantity: number
+  value: number
+  closingPrice: number | null
+  closingPriceUpdatedAt: string | null
+  account: { id: string; displayName: string }
+}
+
 export interface CreateHoldingInput {
   accountId: string
   securityId?: string
