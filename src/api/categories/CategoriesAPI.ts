@@ -1,5 +1,5 @@
 import { GraphQLClient } from '../../client/graphql'
-import { GET_CATEGORY_GROUPS, GET_TRANSACTION_TAGS } from '../../client/graphql/operations'
+import { GET_CATEGORIES, GET_CATEGORY_GROUPS, GET_TRANSACTION_TAGS } from '../../client/graphql/operations'
 import {
   TransactionCategory,
   CategoryGroup,
@@ -44,36 +44,9 @@ export class CategoriesAPIImpl implements CategoriesAPI {
   async getCategories(): Promise<TransactionCategory[]> {
     logger.debug('Fetching all transaction categories')
     
-    // FIXED: Use exact working query from MonarchMoney web app
-    const query = `
-      query GetCategories {
-        categories {
-          ...CategoryFields
-          __typename
-        }
-      }
-
-      fragment CategoryFields on Category {
-        id
-        order
-        name
-        icon
-        systemCategory
-        isSystemCategory
-        isDisabled
-        group {
-          id
-          name
-          type
-          __typename
-        }
-        __typename
-      }
-    `
-
     const result = await this.graphql.query<{
       categories: TransactionCategory[]
-    }>(query)
+    }>(GET_CATEGORIES)
 
     logger.debug(`Retrieved ${result.categories.length} categories using web app schema`)
     return result.categories || []

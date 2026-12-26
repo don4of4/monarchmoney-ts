@@ -103,6 +103,22 @@ export const GET_ACCOUNT_DETAILS = `
   }
 `;
 
+export const GET_ACCOUNT_HISTORY = `
+  query AccountHistory($id: UUID!) {
+    account(id: $id) { id }
+    snapshots: snapshotsForAccount(accountId: $id) { date signedBalance }
+  }
+`;
+
+export const GET_RECENT_BALANCES = `
+  query Web_GetAccountsPageRecentBalance($startDate: Date) {
+    accounts {
+      id
+      recentBalances(startDate: $startDate)
+    }
+  }
+`;
+
 export const GET_ACCOUNTS = `
   query GetAccounts {
     accounts {
@@ -587,3 +603,30 @@ export function getQueryForVerbosity(queryType: 'accounts' | 'transactions' | 'c
       throw new Error(`Unknown query type: ${queryType}`);
   }
 }
+
+// The query the web app sends. Monarch rejects color and isHidden here.
+export const GET_CATEGORIES = `
+  query GetCategories {
+    categories {
+      ...CategoryFields
+      __typename
+    }
+  }
+
+  fragment CategoryFields on Category {
+    id
+    order
+    name
+    icon
+    systemCategory
+    isSystemCategory
+    isDisabled
+    group {
+      id
+      name
+      type
+      __typename
+    }
+    __typename
+  }
+`;
