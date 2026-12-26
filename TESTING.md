@@ -188,12 +188,3 @@ const accounts2 = await client.accounts.getAll()
 // Check cache stats
 console.log('Cache stats:', client.getCacheStats())
 ```
-
-## Known Limitations
-
-1. **Transactions API** - Not yet implemented
-2. **Budgets API** - Not yet implemented  
-3. **Categories API** - Not yet implemented
-4. **Investment API** - Not yet implemented
-
-The test focuses on authentication and accounts API which are fully implemented.

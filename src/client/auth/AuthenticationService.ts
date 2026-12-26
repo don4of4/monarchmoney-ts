@@ -415,7 +415,7 @@ export class AuthenticationService {
     
     try {
       data = JSON.parse(responseText)
-    } catch (e) {
+    } catch {
       // If we can't parse the response as JSON, handle as generic HTTP error
       logger.error('Failed to parse login response as JSON:', responseText)
       handleHTTPResponse(response)
@@ -513,7 +513,7 @@ export class AuthenticationService {
     
     try {
       data = JSON.parse(responseText)
-    } catch (e) {
+    } catch {
       // If we can't parse the response as JSON, handle as generic HTTP error
       logger.error('Failed to parse MFA response as JSON:', responseText)
       handleHTTPResponse(response)

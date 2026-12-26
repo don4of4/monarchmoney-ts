@@ -37,7 +37,7 @@ export class PersistentCache {
       if (fs.existsSync(keyFile)) {
         return fs.readFileSync(keyFile, 'utf8').trim()
       }
-    } catch (error) {
+    } catch {
       logger.warn('Failed to read existing cache key, generating new one')
     }
 
@@ -48,7 +48,7 @@ export class PersistentCache {
       fs.mkdirSync(path.dirname(keyFile), { recursive: true })
       fs.writeFileSync(keyFile, newKey, { mode: 0o600 })
       logger.info('Generated new cache encryption key')
-    } catch (error) {
+    } catch {
       logger.warn('Failed to save cache key to file')
     }
 
@@ -64,7 +64,7 @@ export class PersistentCache {
           const data = fs.readFileSync(this.cacheFile, 'utf8')
           const decryptedData = EncryptionService.decrypt(data, this.encryptionKey)
           this.cacheIndex = JSON.parse(decryptedData)
-        } catch (error) {
+        } catch {
           logger.warn('Failed to load existing cache, starting fresh')
           this.cacheIndex = {}
         }

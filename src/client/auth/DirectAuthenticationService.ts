@@ -108,7 +108,7 @@ export class DirectAuthenticationService {
         let errorData: any
         try {
           errorData = JSON.parse(errorText)
-        } catch (e) {
+        } catch {
           throw new MonarchAuthError(`Authentication failed: ${response.status} ${response.statusText}`)
         }
 
